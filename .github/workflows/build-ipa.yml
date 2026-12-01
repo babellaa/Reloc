@@ -1,0 +1,63 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-ios:
+    name: Build Reloc (Unsigned IPA)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inject optional MFi-v3 credentials from Secrets
+        env:
+          MFI_CERT_B64: ${{ secrets.MFI_CERTIFICATE_P7B_B64 }}
+          MFI_KEY_B64: ${{ secrets.MFI_IDENTITY_PK8_B64 }}
+        run: |
+          mkdir -p Reloc/Resources/MFi
+          if [ -n "$MFI_CERT_B64" ] && [ -n "$MFI_KEY_B64" ]; then
+            echo "$MFI_CERT_B64" | base64 --decode > Reloc/Resources/MFi/certificate.p7b
+            echo "$MFI_KEY_B64" | base64 --decode > Reloc/Resources/MFi/identity.pk8
+            echo "Injected MFi-v3 credentials from GitHub Secrets."
+          else
+            echo "::warning::No MFi-v3 Secrets configured. Building unsigned IPA without MFi credentials."
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build Release (iphoneos, unsigned)
+        run: |
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package Reloc-unsigned.ipa
+        run: |
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          ditto build/DerivedData/Build/Products/Release-iphoneos/Reloc.app build/Payload/Reloc.app
+          (cd build && zip -qr Reloc-unsigned.ipa Payload)
+          ls -lh build/Reloc-unsigned.ipa
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-unsigned-ipa
+          path: build/Reloc-unsigned.ipa
+          retention-days: 14
